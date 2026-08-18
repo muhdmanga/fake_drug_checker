@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SafeMed AI - Fake Drug Checker</title>
+  <!-- Supabase Client Library -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --primary: #1e3a5f;
+      --success: #10b981;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --neutral: #64748b;
+      --bg: #f8fafc;
+    }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: var(--bg);
+      margin: 0;
+      padding: 40px 20px;
+      color: #1e293b;
+    }
+    .container {
+      max-width: 750px;
+      margin: auto;
+      background: white;
+      padding: 40px;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      color: var(--primary);
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      text-align: center;
+      color: var(--neutral);
+      margin-bottom: 30px;
+      font-size: 15px;
+    }
+    .search-box {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 25px;
+    }
+    input {
+      flex: 1;
+      padding: 14px 18px;
+      font-size: 16px;
+      border: 2px solid #cbd5e1;
+      border-radius: 10px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input:focus {
+      border-color: var(--primary);
+    }
+    button {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 0 24px;
+      font-size: 16px;
+      font-weight: 600;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #152b4a;
+    }
+    .loading {
+      text-align: center;
+      color: var(--neutral);
+      font-style: italic;
+      margin: 20px 0;
+      display: none;
+    }
+    .result-card {
+      margin-top: 25px;
+      padding: 25px;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      display: none;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 8px 16px;
+      border-radius: 30px;
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 15px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .status-genuine { background: #d1fae5; color: #065f46; }
+    .status-fake { background: #fee2e2; color: #991b1b; }
+    .status-not-verified { background: #f1f5f9; color: var(--neutral); }
+    .grid-details {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 15px;
+      font-size: 15px;
+    }
+    .grid-details div span {
+      font-weight: 600;
+      color: var(--primary);
+    }
+    .error-msg {
+      background: #fef2f2;
+      color: var(--danger);
+      padding: 15px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      margin-top: 20px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h1>SafeMed AI</h1>
+    <div class="subtitle">Advanced Drug Authenticity & Verification Portal</div>
+
+    <div class="search-box">
+      <input type="text" id="queryInput" placeholder="Enter Drug Name, Batch Number, NAFDAC, or Barcode..." />
+      <button onclick="checkDrug()">Verify</button>
+    </div>
+
+    <div id="loadingIndicator" class="loading">Searching secure database records...</div>
+    <div id="errorBox" class="error-msg"></div>
+
+    <div id="resultCard" class="result-card">
+      <div id="statusBadge" class="status-badge"></div>
+      <div class="grid-details">
+        <div><span>Drug Name:</span> <span id="resName">-</span></div>
+        <div><span>Category:</span> <span id="resCategory">-</span></div>
+        <div><span>Dosage Form:</span> <span id="resDosage">-</span></div>
+        <div><span>Strength:</span> <span id="resStrength">-</span></div>
+        <div><span>Manufacturer:</span> <span id="resManufacturer">-</span></div>
+        <div><span>NAFDAC No:</span> <span id="resNafdac">-</span></div>
+        <div><span>Batch Number:</span> <span id="resBatch">-</span></div>
+        <div><span>Expiry Date:</span> <span id="resExpiry">-</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Initialize Supabase Connection safely
+    const SUPABASE_URL = 'https://rjelgmsjmhnvaukogxmw.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_PYwRicJObLuZtfjGYoJ09Q_p3-VCQuW'; // Keep your working publishable key here
+    
+    // Correct initialization for the CDN script
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function checkDrug() {
+      const query = document.getElementById('queryInput').value.trim();
+      const loadingEl = document.getElementById('loadingIndicator');
+      const errorEl = document.getElementById('errorBox');
+      const resultCard = document.getElementById('resultCard');
+
+      // Reset views
+      errorEl.style.display = 'none';
+      resultCard.style.display = 'none';
+
+      if (!query) {
+        errorEl.innerText = "Please enter a search value (Name, Batch, NAFDAC, or Barcode).";
+        errorEl.style.display = 'block';
+        return;
+      }
+
+      loadingEl.style.display = 'block';
+
+      try {
+        let data = null;
+        let error = null;
+
+        // 1. Try searching by EXACT NAME (case-insensitive approximation)
+        let res = await db.from("medicine").select("*").ilike("name", query).limit(1);
+        data = res.data;
+        error = res.error;
+
+        // 2. If not found, try BATCH NUMBER
+        if (!error && (!data || data.length === 0)) {
+          res = await db.from("medicine").select("*").eq("batch_number", query).limit(1);
+          data = res.data;
+          error = res.error;
+        }
+
+        // 3. If not found, try NAFDAC NUMBER
+        if (!error && (!data || data.length === 0)) {
+          res = await db.from("medicine").select("*").eq("nafdac_number", query).limit(1);
+          data = res.data;
+          error = res.error;
+        }
+
+        // 4. If not found and input is numeric, try BARCODE
+        if (!error && (!data || data.length === 0) && /^\d+$/.test(query)) {
+          res = await db.from("medicine").select("*").eq("barcode", Number(query)).limit(1);
+          data = res.data;
+          error = res.error;
+        }
+
+        loadingEl.style.display = 'none';
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        // Handle "Not Found" professionally
+        if (!data || data.length === 0) {
+          resultCard.style.display = 'block';
+          document.getElementById('statusBadge').className = "status-badge status-not-verified";
+          document.getElementById('statusBadge').innerText = "⚪ NOT VERIFIED IN DATABASE";
+          document.getElementById('resName').innerText = query;
+          document.getElementById('resCategory').innerText = "Unknown";
+          document.getElementById('resDosage').innerText = "Unknown";
+          document.getElementById('resStrength').innerText = "Unknown";
+          document.getElementById('resManufacturer').innerText = "Not Found";
+          document.getElementById('resNafdac').innerText = "Unknown";
+          document.getElementById('resBatch').innerText = "Unknown";
+          document.getElementById('resExpiry').innerText = "Unknown";
+          return;
+        }
+
+        // Display medicine details and check expiration
+        const med = data[0];
+        resultCard.style.display = 'block';
+
+        const badge = document.getElementById('statusBadge');
+        const today = new Date().toISOString().split('T')[0];
+        let isExpired = med.expiry_date < today;
+
+        if (med.status === 'Genuine' && !isExpired) {
+          badge.className = "status-badge status-genuine";
+          badge.innerText = "🟢 CONFIRMED GENUINE";
+        } else if (isExpired) {
+          badge.className = "status-badge status-fake";
+          badge.innerText = "⚠️ EXPIRED PRODUCT (RISK)";
+        } else {
+          badge.className = "status-badge status-fake";
+          badge.innerText = "❌ CONFIRMED FAKE / COUNTERFEIT";
+        }
+
+        document.getElementById('resName').innerText = med.name || '-';
+        document.getElementById('resCategory').innerText = med.category || '-';
+        document.getElementById('resDosage').innerText = med.dosage_form || '-';
+        document.getElementById('resStrength').innerText = med.strength || '-';
+        document.getElementById('resManufacturer').innerText = med.manufacturer || '-';
+        document.getElementById('resNafdac').innerText = med.nafdac_number || '-';
+        document.getElementById('resBatch').innerText = med.batch_number || '-';
+        document.getElementById('resExpiry').innerText = (med.expiry_date || '-') + (isExpired ? ' (EXPIRED)' : '');
+
+      } catch (err) {
+        loadingEl.style.display = 'none';
+        errorEl.innerText = "Supabase Error: " + err.message;
+        errorEl.style.display = 'block';
+      }
+    }
+  </script>
