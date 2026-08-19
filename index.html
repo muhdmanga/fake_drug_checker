@@ -4,8 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SafeMed AI - Fake Drug Checker</title>
+  
   <!-- Supabase Client Library -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  
+  <!-- Quagga2 Barcode Scanner Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+
   <style>
     :root {
       --primary: #1e3a5f;
@@ -43,8 +48,8 @@
     }
     .search-box {
       display: flex;
-      gap: 12px;
-      margin-bottom: 25px;
+      gap: 10px;
+      margin-bottom: 15px;
     }
     input {
       flex: 1;
@@ -62,7 +67,7 @@
       background: var(--primary);
       color: white;
       border: none;
-      padding: 0 24px;
+      padding: 0 20px;
       font-size: 16px;
       font-weight: 600;
       border-radius: 10px;
@@ -71,6 +76,33 @@
     }
     button:hover {
       background: #152b4a;
+    }
+    .btn-scan {
+      background: #0284c7;
+    }
+    .btn-scan:hover {
+      background: #0369a1;
+    }
+    /* Scanner viewport container */
+    #interactive.viewport {
+      position: relative;
+      width: 100%;
+      height: 250px;
+      margin-bottom: 20px;
+      display: none;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px dashed var(--primary);
+    }
+    #interactive.viewport video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    #interactive.viewport canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
     }
     .loading {
       text-align: center;
@@ -128,9 +160,13 @@
     <div class="subtitle">Advanced Drug Authenticity & Verification Portal</div>
 
     <div class="search-box">
-      <input type="text" id="queryInput" placeholder="Enter Drug Name, Batch Number, NAFDAC, or Barcode..." />
+      <input type="text" id="queryInput" placeholder="Enter Name, Batch, NAFDAC, or Barcode..." />
+      <button class="btn-scan" onclick="toggleScanner()">📷 Scan Barcode</button>
       <button onclick="checkDrug()">Verify</button>
     </div>
+
+    <!-- Camera Viewport for Barcode Scanning -->
+    <div id="interactive" class="viewport"></div>
 
     <div id="loadingIndicator" class="loading">Searching secure database records...</div>
     <div id="errorBox" class="error-msg"></div>
@@ -151,25 +187,77 @@
   </div>
 
   <script>
-    // Initialize Supabase Connection safely
+    // Initialize Supabase Connection
     const SUPABASE_URL = 'https://rjelgmsjmhnvaukogxmw.supabase.co';
-    const SUPABASE_ANON_KEY = 'sb_publishable_PYwRicJObLuZtfjGYoJ09Q_p3-VCQuW'; // Keep your working publishable key here
-    
-    // Correct initialization for the CDN script
+    const SUPABASE_ANON_KEY = 'sb_publishable_PYwRicJObLuZtfjGYoJ09Q_p3-VCQuW'; // Your working anon key
     const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+    let scannerRunning = false;
+
+    // Toggle Barcode Scanner Camera
+    function toggleScanner() {
+      const viewport = document.getElementById('interactive');
+      if (scannerRunning) {
+        Quagga.stop();
+        viewport.style.display = 'none';
+        scannerRunning = false;
+        return;
+      }
+
+      viewport.style.display = 'block';
+      scannerRunning = true;
+
+      Quagga.init({
+        inputStream : {
+          name : "Live",
+          type : "LiveStream",
+          target: document.querySelector('#interactive')
+        },
+        decoder : {
+          readers : ["ean_reader", "ean_8_reader", "code_128_reader", "upc_reader"]
+        }
+      }, function(err) {
+          if (err) {
+              console.error(err);
+              alert("Unable to access camera. Please check camera permissions.");
+              scannerRunning = false;
+              viewport.style.display = 'none';
+              return;
+          }
+          Quagga.start();
+      });
+
+      Quagga.onDetected(function(result) {
+        if (result && result.codeResult && result.codeResult.code) {
+          const code = result.codeResult.code;
+          document.getElementById('queryInput').value = code;
+          Quagga.stop();
+          viewport.style.display = 'none';
+          scannerRunning = false;
+          // Automatically run verification once scanned
+          checkDrug();
+        }
+      });
+    }
+
     async function checkDrug() {
+      // If scanner was open, close it
+      if (scannerRunning) {
+        Quagga.stop();
+        document.getElementById('interactive').style.display = 'none';
+        scannerRunning = false;
+      }
+
       const query = document.getElementById('queryInput').value.trim();
       const loadingEl = document.getElementById('loadingIndicator');
       const errorEl = document.getElementById('errorBox');
       const resultCard = document.getElementById('resultCard');
 
-      // Reset views
       errorEl.style.display = 'none';
       resultCard.style.display = 'none';
 
       if (!query) {
-        errorEl.innerText = "Please enter a search value (Name, Batch, NAFDAC, or Barcode).";
+        errorEl.innerText = "Please enter or scan a valid code.";
         errorEl.style.display = 'block';
         return;
       }
@@ -180,26 +268,26 @@
         let data = null;
         let error = null;
 
-        // 1. Try searching by EXACT NAME (case-insensitive approximation)
+        // 1. Try searching by Name
         let res = await db.from("medicine").select("*").ilike("name", query).limit(1);
         data = res.data;
         error = res.error;
 
-        // 2. If not found, try BATCH NUMBER
+        // 2. Try Batch Number
         if (!error && (!data || data.length === 0)) {
           res = await db.from("medicine").select("*").eq("batch_number", query).limit(1);
           data = res.data;
           error = res.error;
         }
 
-        // 3. If not found, try NAFDAC NUMBER
+        // 3. Try NAFDAC Number
         if (!error && (!data || data.length === 0)) {
           res = await db.from("medicine").select("*").eq("nafdac_number", query).limit(1);
           data = res.data;
           error = res.error;
         }
 
-        // 4. If not found and input is numeric, try BARCODE
+        // 4. Try Barcode (if numeric)
         if (!error && (!data || data.length === 0) && /^\d+$/.test(query)) {
           res = await db.from("medicine").select("*").eq("barcode", Number(query)).limit(1);
           data = res.data;
@@ -208,11 +296,9 @@
 
         loadingEl.style.display = 'none';
 
-        if (error) {
-          throw new Error(error.message);
-        }
+        if (error) throw new Error(error.message);
 
-        // Handle "Not Found" professionally
+        // Not Found handling
         if (!data || data.length === 0) {
           resultCard.style.display = 'block';
           document.getElementById('statusBadge').className = "status-badge status-not-verified";
@@ -228,7 +314,7 @@
           return;
         }
 
-        // Display medicine details and check expiration
+        // Display medicine details and check expiry
         const med = data[0];
         resultCard.style.display = 'block';
 
@@ -263,3 +349,5 @@
       }
     }
   </script>
+</body>
+</html>
